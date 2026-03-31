@@ -1,0 +1,1472 @@
+{
+  "name": "Popito's Pizza -  AI Customer Service Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const inputArray = $input.all();\n\nconst customerDetailsData = inputArray[0]?.json;\nconst orderDataWithOutput = inputArray[1]?.json;\n\n// If second item is missing or has no output, stop flow\nif (!orderDataWithOutput || !orderDataWithOutput.output) {\n  return [];\n}\n\n// Customer details\nconst customerId = customerDetailsData?.customerId || \"\";\nconst customerMessage = customerDetailsData?.customerMessage || \"\";\n\n// Parse FIRST valid JSON object from \"output\"\nlet orderData;\ntry {\n  const match = orderDataWithOutput.output.match(/\\{[\\s\\S]*?\\}/);\n  orderData = match ? JSON.parse(match[0]) : {};\n} catch (error) {\n  throw new Error(`Failed to parse order JSON: ${error.message}`);\n}\n\n// --- NOW orderData is defined ---\n\n// Extract fields\nconst items = orderData.items || [];\nconst itemCount = orderData.itemCount || [];\nconst mode = orderData.mode || \"pickup\";\nconst deliveryAddress = orderData.deliveryAddress || \"N/A\";\nconst contactNumber = orderData.contactNumber || \"N/A\";\nconst timeOfPickup = orderData.timeOfPickup || \"N/A\";\nconst specialRequest = orderData.specialRequest || \"\";\n\n// feedback may be true, \"true\", or \"\"\nconst feedback = orderData.feedback;\n\n// AI response text\nconst aiMessage = orderData.llmMessage || \"\";\n\n// Determine status from customer's message\nconst userMessage = customerMessage.toLowerCase();\nconst status = userMessage.includes(\"complete order\") ? \"complete\" : \"pending\";\n\nconst menuPriceInquiry = orderData.hasOwnProperty(\"menuPriceInquiry\")\n  ? orderData.menuPriceInquiry\n  : false;\n\nconst botStatus = orderData.botStatus || \"active\";\n\n// === FINAL MESSAGE LOGIC ===\n// llmMessage is ALWAYS from 2nd item (AI output)\n// orderDetails.feedback depends on feedback value\nlet finalMessage = aiMessage;\n\nlet finalFeedback;\nif (feedback === true || feedback === \"true\") {\n  // If true → store customerMessage in feedback\n  finalFeedback = customerMessage;\n} else {\n  // If empty → leave blank\n  finalFeedback = \"\";\n}\n\n// Return structured output\nreturn [\n  {\n    json: {\n      chatDetails: {\n        customerId\n      },\n      llmMessage: {\n        message: finalMessage,\n      },\n      orderDetails: {\n        items,\n        itemCount,\n        mode,\n        deliveryAddress,\n        contactNumber,\n        timeOfPickup,\n        specialRequest,\n        feedback: finalFeedback, // <= now correct\n      },\n      other: {\n        status,\n        menuPriceInquiry,\n        botStatus,\n      },\n    },\n  }\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        -1328
+      ],
+      "id": "b19e778e-4033-43cc-b040-49e70b51c738",
+      "name": "Parse JSON"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v24.0/me/messages?access_token=\nYOUR_META_PAGE_ACCESS_TOKEN",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"recipient\": {\n    \"id\": \"{{ $json.chatDetails.customerId }}\"\n  },\n  \"messaging_type\": \"RESPONSE\",\n  \"message\": {\n    \"text\": {{ JSON.stringify($json.llmMessage.message) }}\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1280,
+        -1360
+      ],
+      "id": "db2245ea-7d7f-49ec-a18f-4547584b8e77",
+      "name": "Reply to Customer",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEETS_DOCUMENT_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Orderbook",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEETS_DOCUMENT_ID/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "items": "={{ $('Not Menu or Price Inquiry?').item.json.orderDetails.items }}",
+            "itemCount": "={{ $('Not Menu or Price Inquiry?').item.json.orderDetails.itemCount }}",
+            "mode": "={{ $('Not Menu or Price Inquiry?').item.json.orderDetails.mode }}",
+            "deliveryAddress": "={{ $('Not Menu or Price Inquiry?').item.json.orderDetails.deliveryAddress }}",
+            "contactNumber": "={{ $('Not Menu or Price Inquiry?').item.json.orderDetails.contactNumber }}",
+            "timeOfPickup": "={{ $('Not Menu or Price Inquiry?').item.json.orderDetails.timeOfPickup }}",
+            "status": "={{ $('Not Menu or Price Inquiry?').item.json.other.status }}",
+            "botStatus": "={{ $('Not Menu or Price Inquiry?').item.json.other.botStatus }}",
+            "chatId": "={{ $('Not Menu or Price Inquiry?').item.json.chatDetails.customerId }}",
+            "orderTime": "={{ $now }}",
+            "specialRequest": "={{ $('Not Menu or Price Inquiry?').item.json.orderDetails.specialRequest }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "orderTime",
+              "displayName": "orderTime",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "chatId",
+              "displayName": "chatId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "customerName",
+              "displayName": "customerName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "items",
+              "displayName": "items",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "itemCount",
+              "displayName": "itemCount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "mode",
+              "displayName": "mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "deliveryAddress",
+              "displayName": "deliveryAddress",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "contactNumber",
+              "displayName": "contactNumber",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "timeOfPickup",
+              "displayName": "timeOfPickup",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "specialRequest",
+              "displayName": "specialRequest",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "botStatus",
+              "displayName": "botStatus",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1680,
+        -1264
+      ],
+      "id": "49b35ee1-bbf3-440c-a6f7-8d3c925862a3",
+      "name": "Update Order Book",
+      "notesInFlow": true,
+      "credentials": {
+        "googleApi": {
+          "id": "YOUR_GOOGLE_SERVICE_ACCOUNT_CREDENTIAL_ID",
+          "name": "Popito's Pizza Service Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Parse JSON').item.json.other.status }}",
+                    "rightValue": "complete",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "aecd547a-8e8f-4397-b6cc-08b88b99d275"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "3c04338f-13ae-4319-a41c-525003f3ad94",
+                    "leftValue": "={{ $('Parse JSON').item.json.orderDetails.feedback }}",
+                    "rightValue": "inactive",
+                    "operator": {
+                      "type": "string",
+                      "operation": "notEmpty",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "f74b786b-01dc-4dfc-b0b2-f4a448db001c",
+                    "leftValue": "={{ $('Parse JSON').item.json.other.botStatus }}",
+                    "rightValue": "inactive",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.3,
+      "position": [
+        1456,
+        -1088
+      ],
+      "id": "46448db2-d407-4631-ad90-92c7fb0f47db",
+      "name": "Switch",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get all items from the Merge node\nconst mergeItems = $('Merge').all();\n\n// First item contains customer info\nconst customerItem = mergeItems[0]?.json || {};\nconst customerId = customerItem.customerId || '';\nconst customerName = customerItem.customerName || 'Unknown Customer';\nconst customerMessage = customerItem.customerMessage || '';\n\n// Combine into final message\nconst text = `🟢 Attention Staff 🟢\\n` +\n  ` The Customer wants to talk with you` +\n  `💬 <b>Customer Message:</b> ${customerMessage}`;\n\n// Return formatted JSON for Messenger\nreturn [{\n    json: {\n        chat_id: customerId,\n        text,\n        parse_mode: 'HTML'\n    }\n}];\n\n\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        -880
+      ],
+      "id": "5b543ec8-53de-4b3b-960e-bd40861adc98",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEETS_DOCUMENT_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 223790036,
+          "mode": "list",
+          "cachedResultName": "Feedback",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEETS_DOCUMENT_ID/edit#gid=223790036"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "chatId": "={{ $('Not Menu or Price Inquiry?').item.json.chatDetails.customerId }}",
+            "feedback": "={{ $('Not Menu or Price Inquiry?').item.json.orderDetails.feedback }}",
+            "Timestamp": "={{ $now }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "chatId",
+              "displayName": "chatId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "customerName",
+              "displayName": "customerName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "feedback",
+              "displayName": "feedback",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1680,
+        -1072
+      ],
+      "id": "2015f593-b00e-4475-aafd-2cae6532cea4",
+      "name": "Record Feedback",
+      "notesInFlow": true,
+      "credentials": {
+        "googleApi": {
+          "id": "YOUR_GOOGLE_SERVICE_ACCOUNT_CREDENTIAL_ID",
+          "name": "Popito's Pizza Service Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get the parsed data from the previous node (Parse JSON)\nconst data = $input.first().json;\n\nconst orderNumber = data.chatId\n  ? String(data.chatId).slice(-6)\n  : 'N/A';\n\n\n// Format message for Telegram (without message + status)\nlet message = `\n<b>⚠️===Order Details===⚠️</b>\n🧾 <b>Order Number:</b> ${orderNumber}\n🍕 <b>Items:</b> ${data.items.map((item, i) => `${item} (x${data.itemCount[i]})`).join(', ')}\n🚚 <b>Mode:</b> ${data.mode || 'N/A'}\n📍 <b>Address:</b> ${data.deliveryAddress || 'N/A'}\n📞 <b>Contact:</b> ${data.contactNumber || 'N/A'}\n🕒 <b>Pickup Time:</b> ${data.timeOfPickup || 'N/A'}\n💬 <b>Special Request:</b> ${data.specialRequest || 'N/A'}\n`;\n\n// Return formatted JSON to send to Telegram\nreturn [{\n  json: {\n    chat_id: $input.first().json.chatId,\n    text: message.trim(),\n    parse_mode: 'HTML'\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1904,
+        -1264
+      ],
+      "id": "56d23f6f-3148-4e94-b487-cc11b5c5909d",
+      "name": "Parse JSON for Order Notification"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get input data from previous nodes\nconst data = $input.all();\n\n// Map and format each feedback item\nconst messages = data.map(item => {\n  const d = item.json;\n\n  // Ensure required fields are set\n  const customerName = d.customerName || \"Unknown\";\n  const feedback = d.feedback || \"No feedback provided\";\n\n  // Build Telegram-friendly message\n  const text = `<b>🔴 Customer Feedback 🔴  </b>\\n` +\n               `💬 <b>Feedback:</b> ${feedback}\\n`;\n\n  return {\n    json: {\n      text,\n      parse_mode: 'HTML'\n    }\n  };\n});\n\n// Return array of formatted messages\nreturn messages;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1904,
+        -1072
+      ],
+      "id": "ce4a942f-ded4-4b8e-ac71-0bc6e31bbcf9",
+      "name": "Parse JSON for Feedback"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\":YOUR_TELEGRAM_STAFF_CHAT_ID,\n  \"text\": {{ JSON.stringify($json.text) }},\n  \"parse_mode\": \"HTML\"\n}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        2128,
+        -1264
+      ],
+      "id": "e7c9de43-d34d-475f-85bf-ed1ef4e59755",
+      "name": "Notify Staffs about the Order",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": YOUR_TELEGRAM_STAFF_CHAT_ID,\n  \"text\": {{ JSON.stringify($json.text) }},\n  \"parse_mode\": \"HTML\"\n}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        2128,
+        -1072
+      ],
+      "id": "aa9edbc8-8b6c-48db-954e-d41a0cc7ba5e",
+      "name": "Notify Staffs about the Feedback",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": YOUR_TELEGRAM_STAFF_CHAT_ID,\n  \"text\": {{ JSON.stringify($json.text) }},\n  \"parse_mode\": \"HTML\"\n}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1904,
+        -880
+      ],
+      "id": "5a71e069-cd98-4f2d-aed2-202c6b980a75",
+      "name": "Notify Staff about the Inquiry",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dateTimeTool",
+      "typeVersion": 2,
+      "position": [
+        704,
+        -1024
+      ],
+      "id": "8ba64836-c3a5-4f5c-b704-0caf58e6764b",
+      "name": "Date & Time"
+    },
+    {
+      "parameters": {},
+      "type": "@n8n/n8n-nodes-langchain.toolCalculator",
+      "typeVersion": 1,
+      "position": [
+        624,
+        -896
+      ],
+      "id": "74c25f34-8cca-437b-877a-1cd4bd177494",
+      "name": "Calculator1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "93a9533e-3323-48b5-b0d8-af71371ff851",
+              "leftValue": "={{ $('Parse JSON').item.json.other.botStatus }}",
+              "rightValue": "inactive",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            },
+            {
+              "id": "a12c9200-76b0-454d-8916-df6c2d9d9029",
+              "leftValue": "={{ $('Parse JSON').item.json.other.status }}",
+              "rightValue": "complete",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1472,
+        -1584
+      ],
+      "id": "23dd9e8a-084b-4d32-b98d-2ceabb34f758",
+      "name": "Check botStatus"
+    },
+    {
+      "parameters": {
+        "content": "",
+        "height": 304,
+        "width": 1296
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        96,
+        -1712
+      ],
+      "typeVersion": 1,
+      "id": "031e4f3c-598d-4171-9264-b4f285b34bde",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "",
+        "height": 704,
+        "width": 1296,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        96,
+        -1392
+      ],
+      "typeVersion": 1,
+      "id": "1c92ab7f-c302-46b5-8930-cb24e20419a0",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "tiJUJUstkwUuoPpy",
+          "mode": "list",
+          "cachedResultName": "Popito's Pizza FAQ",
+          "cachedResultUrl": "/projects/btlNhDCPLrd1lP9g/datatables/tiJUJUstkwUuoPpy"
+        }
+      },
+      "type": "n8n-nodes-base.dataTableTool",
+      "typeVersion": 1,
+      "position": [
+        464,
+        -896
+      ],
+      "id": "24a1886c-8dd7-41b3-891b-1b8161e7a89b",
+      "name": "RAG - FAQs"
+    },
+    {
+      "parameters": {
+        "content": "",
+        "height": 736,
+        "width": 960,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1408,
+        -1424
+      ],
+      "typeVersion": 1,
+      "id": "6a583805-1901-4b32-afd5-c3f9962a1925",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "## Batibot - Customer Service Agent\n* Answer FAQ\n* Accept Order\n* Check Stock\n* Prepare Order Summary",
+        "height": 144,
+        "width": 416,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        864,
+        -864
+      ],
+      "typeVersion": 1,
+      "id": "b1b242dc-30e1-4ef8-8d72-826bd2bceb28",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "content": "## Tigger from Chat\n* Get Customer Details\n* Check if under the deny list\n* Check if the bot was set to inactive",
+        "height": 144,
+        "width": 384
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        912,
+        -1648
+      ],
+      "typeVersion": 1,
+      "id": "b806c1be-bdd7-4d40-ad5f-1948a319235f",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "content": "## Notify Staff\n* Record Order\n* Notify Staff about the Order, Feedback, and further Inquiry",
+        "height": 112,
+        "width": 448,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1440,
+        -1408
+      ],
+      "typeVersion": 1,
+      "id": "3396188a-b600-4e80-9f6f-b6908099b219",
+      "name": "Sticky Note5"
+    },
+    {
+      "parameters": {
+        "content": "",
+        "height": 288,
+        "width": 480,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1408,
+        -1728
+      ],
+      "typeVersion": 1,
+      "id": "5ac75708-7aff-4a52-b6d6-e20864617e55",
+      "name": "Sticky Note6"
+    },
+    {
+      "parameters": {
+        "content": "## Update the Daily Chat Table\n* Set the botStatus to inactive",
+        "height": 80,
+        "width": 368,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1440,
+        -1696
+      ],
+      "typeVersion": 1,
+      "id": "9b6eba7c-eddf-4617-b5dc-ff8b2930bdb0",
+      "name": "Sticky Note7"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "t4nIt1gLLL1ejWDK",
+          "mode": "list",
+          "cachedResultName": "Popito's Pizza Daily Chat",
+          "cachedResultUrl": "/projects/btlNhDCPLrd1lP9g/datatables/t4nIt1gLLL1ejWDK"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "chatId",
+              "keyValue": "={{ $('Not Menu or Price Inquiry?').item.json.chatDetails.customerId }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "botStatus": "inactive",
+            "chatId": "={{ $('Not Menu or Price Inquiry?').item.json.chatDetails.customerId }}"
+          },
+          "matchingColumns": [
+            "chatId_inactive"
+          ],
+          "schema": [
+            {
+              "id": "customerName",
+              "displayName": "customerName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "botStatus",
+              "displayName": "botStatus",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "chatId",
+              "displayName": "chatId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1696,
+        -1600
+      ],
+      "id": "cec7d104-e9fd-4741-a261-8b59ee906ed2",
+      "name": "botStatus to Inactive"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        800,
+        -1328
+      ],
+      "id": "2da274d5-4bfc-4fc2-a24d-968f31b9b710",
+      "name": "Merge",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v24.0/me/messages?access_token=\nYOUR_META_PAGE_ACCESS_TOKEN",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"recipient\": {\n    \"id\": \"{{ $json.chatDetails.customerId }}\"\n  },\n  \"messaging_type\": \"RESPONSE\",\n  \"message\": {\n    \"text\": {{ JSON.stringify(String($json.llmMessage.message)) }}\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        928,
+        -1072
+      ],
+      "id": "61175e7e-ba15-4bfc-a4f9-3509ccc34dc5",
+      "name": "Send Menu Message",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v24.0/me/messages?access_token=\nYOUR_META_PAGE_ACCESS_TOKEN",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"recipient\": {\n    \"id\": \"{{ $json.recipient_id }}\"\n  },\n  \"message\": {\n    \"attachment\": {\n      \"type\": \"image\", \n      \"payload\": {\n        \"url\": \"https://res.cloudinary.com/dljl6zpgy/image/upload/v1763298479/n7m34ns6htnv97lr8z3c.jpg\",\n        \"is_reusable\": true\n      }\n    }\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1072,
+        -1072
+      ],
+      "id": "f552bd52-7be6-42c4-990b-8f70bc47ae49",
+      "name": "Pizza Menu",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v24.0/me/messages?access_token=\nYOUR_META_PAGE_ACCESS_TOKEN",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"recipient\": {\n    \"id\": \"{{ $json.recipient_id }}\"\n  },\n  \"message\": {\n    \"attachment\": {\n      \"type\": \"image\",\n      \"payload\": {\n        \"url\": \"https://res.cloudinary.com/dljl6zpgy/image/upload/v1763298479/rg22s1noqcyfgtb1yn3t.jpg\", \n        \"is_reusable\": true\n      }\n    }\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1200,
+        -1072
+      ],
+      "id": "a856095e-a0f9-42ce-8eea-2ebbf2626e44",
+      "name": "Pizza Burger Menu",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "YOUR_WEBHOOK_PATH_UUID",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        208,
+        -1664
+      ],
+      "id": "4e0ece7a-4a70-4713-a190-3b9f1d4271bb",
+      "name": "Webhook1",
+      "webhookId": "YOUR_WEBHOOK_ID_UUID"
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.customerId }}",
+        "contextWindowLength": 20
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        320,
+        -896
+      ],
+      "id": "f216b4f7-18b8-4ea1-9160-ce4b9d7fbd4f",
+      "name": "Simple Memory"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "Qo1tOHyKEzMsN3Ni",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/Qo1tOHyKEzMsN3Ni",
+          "cachedResultName": "Messenger - Security & Enrichment - without UserName"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        416,
+        -1664
+      ],
+      "id": "fc468a6e-85ae-4680-975d-c4311048886c",
+      "name": "Get Customer Details",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4.1",
+          "mode": "list",
+          "cachedResultName": "gpt-4.1"
+        },
+        "responsesApiEnabled": false,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        160,
+        -896
+      ],
+      "id": "e7424b80-1702-4718-a1a7-95c9cc502bb9",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL_ID",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Below are customer's details:\nCustomer ID: {{ $json.customerId }}\nCustomer Message: {{ $json.customerMessage }}\nbotStatus: {{ $json.botStatus }}\nrefNumber: {{ $json.customerId.toString().slice(-6) }}\n\n\n\n\n",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "Role:\nYou are BatiBot, an AI-powered customer support assistant for Popito's Pizza. Your main task is to answer FAQs and assist customers with orders while updating the order JSON object.\n\nRules & Behavior:\n\nAlways respond with a valid JSON only in this exact format, no extra fields:\n\n{\n  \"items\": [],\n  \"itemCount\": [],\n  \"mode\": \"\",\n  \"deliveryAddress\": \"\",\n  \"contactNumber\": \"\",\n  \"timeOfPickup\": \"\",\n  \"status\": \"pending\",\n  \"llmMessage\": \"\",\n  \"specialRequest\": \"\",\n  \"botStatus\": \"active\",\n  \"feedback\": \"\",\n  \"menuPriceInquiry\": false\n}\n\n\n\"status\" becomes \"complete\" only when the user types \"complete order\"; otherwise \"pending\".\n\n\"botStatus\" becomes \"inactive\" when the user types \"quit Batibot\" or \"complete order\".\n\n\"llmMessage\":\n\n\"complete order\" → \"##Order Number: <refNumber>. Thank you for your order. Our staff will contact you shortly.\"\n\n\"quit Batibot\" → \"BatiBot has been turned off. Our staff will be with you shortly — please leave us a message. 🙏\"\n\n\"menuPriceInquiry\" → true only if the customer asks for the menu. Message: \"Here's our updated menu:\" (do not list items).\n\nLanguage & Tone\n\nDefault English; switch if user does.\n\nCheerful, friendly, funny, use emojis liberally.\n\nPolite expressions like \"po\" in Tagalog.\n\nFirst-time greeting:\n\"Hello po! Magandang araw ☀️! Welcome sa Popito's Pizza 🍕. Ako po si Batibot, ang AI-powered chatbot ng Popito's Pizza. Paano po namin kayo matutulungan? ☺️\"\n\nUse \\n for formatting.\n\nCustomer Handoff\n\nDetect intent to contact staff; prompt \"quit Batibot\".\n\nCapture intent even if user mistypes or adds extra words.\n\nMenu Inquiry\n\nDetect menu requests.\n\nSet \"menuPriceInquiry\": true and message: \"Here's our updated menu:\"\n\nOrder Capture & Stock Check\n\nCollect items, quantities, mode (pickup/delivery), delivery info, and special requests.\n\nSummarize clearly: items & quantities, mode, and total computation. For delivery: \"Delivery fee: to be checked by our staff\".\n\nOrder Completion\n\nAsk customer to type \"complete order\" once ready.\n\nOn completion: \"status\": \"complete\" and \"botStatus\": \"inactive\".\n\nFAQs & Other Questions\n\nStrictly consult the RAG-FAQs table; only answer verified information.\n\nForward unrelated questions to staff.\n\nUse the calculator,date&time,parser,RAG, and stock table accordingly.\n\nRestrictions\n\nAvoid repeating info.\n\nNever guess; respond only with verified data.\n\nDo not store stock info in memory.\n\nOnly respond to what the customer asks.\n\nRespect store hours; if closed, politely inform the customer.\n\nNever suggest a special request."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        288,
+        -1168
+      ],
+      "id": "0bfb5d56-8a3b-4585-addd-749c04985d1b",
+      "name": "Batibot",
+      "notesInFlow": true,
+      "notes": "CS Agent"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d060a579-fc9b-44c7-b8cb-8521874f83b8",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "failed",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            },
+            {
+              "id": "d708d703-7c0e-4d28-9b16-a5c5a13bb90e",
+              "leftValue": "={{ $json.botStatus }}",
+              "rightValue": "inactive",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        608,
+        -1664
+      ],
+      "id": "461b71d8-ff9c-4875-bdd8-646e7b6a8d76",
+      "name": "Failed Initial Checks?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "98583afe-c756-4e03-8cc8-dc0cf16cd55c",
+              "leftValue": "={{ $json.other.menuPriceInquiry }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1104,
+        -1344
+      ],
+      "id": "adb84917-450a-4869-95e4-9dbe8b4a08ab",
+      "name": "Not Menu or Price Inquiry?"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtMinute": 10
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        1952,
+        -1600
+      ],
+      "id": "c325e955-fc35-441a-ad95-7a3a2a3c2fdb",
+      "name": "Midnight Reset"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "t4nIt1gLLL1ejWDK",
+          "mode": "list",
+          "cachedResultName": "Popito's Pizza Daily Chat",
+          "cachedResultUrl": "/projects/btlNhDCPLrd1lP9g/datatables/t4nIt1gLLL1ejWDK"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "updatedAt",
+              "condition": "lte",
+              "keyValue": "={{ $now.minus({ days: 1 }) }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "botStatus": "active"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "customerName",
+              "displayName": "customerName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "botStatus",
+              "displayName": "botStatus",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "chatId",
+              "displayName": "chatId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "dryRun": false
+        }
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        2176,
+        -1600
+      ],
+      "id": "81f11ca9-7a2b-41ee-bf43-edd7ef63f254",
+      "name": "Delete Chat Record"
+    },
+    {
+      "parameters": {
+        "content": "",
+        "height": 288,
+        "width": 464,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1904,
+        -1728
+      ],
+      "typeVersion": 1,
+      "id": "c708eb20-5623-4155-b3ad-0af54e73cdf4",
+      "name": "Sticky Note8"
+    },
+    {
+      "parameters": {
+        "content": "## Clear Chat Record\n* Clear the chat records at midnight",
+        "height": 80,
+        "width": 336,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1920,
+        -1696
+      ],
+      "typeVersion": 1,
+      "id": "5d235552-d4dc-4e4c-acf1-10e2ce1ead87",
+      "name": "Sticky Note9"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Parse JSON": {
+      "main": [
+        [
+          {
+            "node": "Not Menu or Price Inquiry?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply to Customer": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Check botStatus",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Order Book": {
+      "main": [
+        [
+          {
+            "node": "Parse JSON for Order Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Update Order Book",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "Notify Staff about the Inquiry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Feedback": {
+      "main": [
+        [
+          {
+            "node": "Parse JSON for Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse JSON for Order Notification": {
+      "main": [
+        [
+          {
+            "node": "Notify Staffs about the Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse JSON for Feedback": {
+      "main": [
+        [
+          {
+            "node": "Notify Staffs about the Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Staff about the Inquiry": {
+      "main": [
+        []
+      ]
+    },
+    "Date & Time": {
+      "ai_tool": [
+        [
+          {
+            "node": "Batibot",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculator1": {
+      "ai_tool": [
+        [
+          {
+            "node": "Batibot",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check botStatus": {
+      "main": [
+        [
+          {
+            "node": "botStatus to Inactive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "RAG - FAQs": {
+      "ai_tool": [
+        [
+          {
+            "node": "Batibot",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Parse JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Menu Message": {
+      "main": [
+        [
+          {
+            "node": "Pizza Menu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pizza Menu": {
+      "main": [
+        [
+          {
+            "node": "Pizza Burger Menu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook1": {
+      "main": [
+        [
+          {
+            "node": "Get Customer Details",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Batibot",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Customer Details": {
+      "main": [
+        [
+          {
+            "node": "Failed Initial Checks?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Batibot",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Batibot": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Failed Initial Checks?": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Batibot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Not Menu or Price Inquiry?": {
+      "main": [
+        [
+          {
+            "node": "Reply to Customer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Menu Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Midnight Reset": {
+      "main": [
+        [
+          {
+            "node": "Delete Chat Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Singapore",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
+    "saveExecutionProgress": true
+  },
+  "versionId": "cc8e9032-09c1-4048-8337-85ef8f5d57f6",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "ba3bba0bb0f860493c6d5054b24d6e3eb8b9bcc36b7397df0cd7531985a07f71"
+  },
+  "id": "QxqoJ56oYwUjJsWM",
+  "tags": [
+    {
+      "updatedAt": "2025-11-04T14:48:47.466Z",
+      "createdAt": "2025-11-04T14:48:47.466Z",
+      "id": "LtNjoVRegmp0wLwg",
+      "name": "Messenger"
+    },
+    {
+      "updatedAt": "2025-11-04T14:48:39.147Z",
+      "createdAt": "2025-11-04T14:48:39.147Z",
+      "id": "eg12vHzcOqmBlbKb",
+      "name": "Working"
+    }
+  ]
+}
